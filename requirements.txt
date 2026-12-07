@@ -1,0 +1,24 @@
+# ===== Python >= 3.10 =====
+
+# --- Thị giác máy tính & Deep Learning ---
+ultralytics>=8.3.0,<9.0        # YOLOv8n / YOLO11n + ByteTrack tích hợp sẵn
+opencv-python==4.6.0.66        # Xử lý ảnh, HSV, CLAHE, vẽ
+numpy>=1.24,<2.0               # PaddlePaddle 2.6 chưa tương thích NumPy 2.x
+torch>=2.1.0                   # CPU: pip install torch --index-url https://download.pytorch.org/whl/cpu
+torchvision>=0.16.0
+lapx>=0.5.5                    # Bộ giải gán tuyến tính cho ByteTrack
+
+# --- OCR (bản nhẹ, chạy CPU) ---
+paddlepaddle==2.6.2            # Bản CPU. Nếu có GPU: dùng paddlepaddle-gpu tương ứng CUDA
+paddleocr==2.7.3               # PP-OCRv4 mobile (det + rec nhẹ)
+
+# --- Cấu hình, dữ liệu ---
+PyYAML>=6.0
+pandas>=2.0
+
+# --- Dashboard ---
+streamlit>=1.30.0
+Pillow>=10.0.0
+
+# --- Kiểm thử ---
+pytest>=7.4.0

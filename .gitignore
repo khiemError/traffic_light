@@ -1,0 +1,17 @@
+# Python environments and caches
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Local runtime data and generated evidence
+outputs/*
+!outputs/.gitkeep
+data/videos/*
+!data/videos/.gitkeep
+
+# Model weights are downloaded or supplied separately
+models/*.pt
+models/*.onnx

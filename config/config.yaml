@@ -1,0 +1,157 @@
+# =====================================================================
+# CẤU HÌNH HỆ THỐNG PHÁT HIỆN VƯỢT ĐÈN ĐỎ & ĐỌC BIỂN SỐ
+# Mọi tọa độ tính bằng PIXEL trên khung hình có kích thước reference_size.
+# Khi frame thực tế có kích thước khác, code tự scale theo tỉ lệ.
+# =====================================================================
+
+# ---------------------------- 1. Đầu vào ------------------------------
+input:
+  source: "data/videos/sample.mp4"   # đường dẫn video | 0 (webcam) | "rtsp://..."
+  reference_size: [1280, 720]        # [rộng, cao] của khung hình khi lấy tọa độ
+  resize_width: 960                  # resize khi xử lý để tăng tốc (null = giữ nguyên)
+  vid_stride: 2                      # xử lý 1 trong mỗi N frame (tăng tốc trên CPU)
+  fps_fallback: 25                   # dùng khi video không có thông tin FPS
+
+# ------------------- 2. Phát hiện & theo dõi phương tiện --------------
+vehicle_detector:
+  weights: "models/yolov8n.pt"       # hoặc yolo11n.pt
+  device: "cuda:0"                      # "cpu" | "cuda:0"
+  imgsz: 640                         # 480 nếu CPU yếu
+  conf: 0.35
+  iou: 0.5
+  half: false                        # FP16, chỉ bật khi dùng GPU
+  classes: [2, 3, 5, 7]              # COCO: 2=car, 3=motorcycle, 5=bus, 7=truck
+  class_names:
+    2: "car"
+    3: "motorcycle"
+    5: "bus"
+    7: "truck"
+
+tracker:
+  type: "bytetrack"
+  config_file: "bytetrack.yaml"
+  track_high_thresh: 0.5
+  track_low_thresh: 0.1
+  new_track_thresh: 0.6
+  track_buffer: 30                   # số frame giữ track khi bị mất
+  match_thresh: 0.8
+  max_trajectory_len: 60             # số điểm quỹ đạo tối đa lưu cho mỗi xe
+  max_missing_frames: 90             # xóa lịch sử track nếu mất dấu quá số frame này
+
+# ------------------------ 3. Đèn tín hiệu giao thông ------------------
+traffic_light:
+  roi: [1020, 60, 1060, 160]         # [x1, y1, x2, y2] vùng chứa đèn
+  smooth_window: 7                   # lấy trạng thái đa số trong 7 frame gần nhất
+  min_pixel_ratio: 0.04              # tỉ lệ pixel màu tối thiểu để kết luận đèn sáng
+  min_brightness_v: 120              # lọc pixel quá tối (đèn tắt / nền)
+
+  # Ngưỡng HSV theo OpenCV: H 0-179, S 0-255, V 0-255
+  # Màu đỏ nằm ở 2 đầu vòng Hue nên cần 2 khoảng
+  hsv:
+    red:
+      - lower: [0, 100, 120]
+        upper: [10, 255, 255]
+      - lower: [170, 100, 120]
+        upper: [179, 255, 255]
+    yellow:
+      - lower: [15, 100, 120]
+        upper: [35, 255, 255]
+    green:
+      - lower: [40, 80, 100]
+        upper: [90, 255, 255]
+
+# --------------------------- 4. Vạch dừng ảo --------------------------
+stop_line:
+  point_a: [180, 520]
+  point_b: [1100, 540]
+  # Dấu của side(P) = cross(B-A, P-A). Xe vi phạm khi đổi dấu theo chiều này:
+  #   "positive_to_negative" | "negative_to_positive"
+  violation_direction: "positive_to_negative"
+  violation_on_yellow: false         # true nếu coi vượt đèn vàng là vi phạm
+  min_track_age: 5                   # xe phải được theo dõi >= 5 lần cập nhật mới xét
+  min_move_px: 3                     # bỏ qua dịch chuyển quá nhỏ (nhiễu bbox)
+  cooldown_frames: 0                 # 0 = mỗi track_id chỉ ghi 1 lần
+  min_approach_px: 10                # xe phải từng cách vạch >= 10px ở phía trước mới tính
+                                     # (chống bắt oan xe đứng sát vạch bị rung bbox; 0 = tắt)
+
+# ------------------------ 5. Phát hiện biển số ------------------------
+plate_detector:
+  weights: "models/yolov8n_plate.pt"
+  device: "cuda:0"                      # "cpu" | "cuda:0"
+  imgsz: 320
+  conf: 0.30
+  iou: 0.5
+  vehicle_crop_padding: 0.10
+  plate_crop_padding: 0.05
+
+# ---------------------------- 6. OCR biển số --------------------------
+ocr:
+  engine: "paddleocr"
+  lang: "en"
+  use_angle_cls: true
+  det_model_dir: null
+  rec_model_dir: null
+  use_gpu: false
+  min_text_conf: 0.50
+  ocr_max_frames: 8
+
+  preprocess:
+    resize_height: 96
+    upscale_if_small: true
+    min_plate_width: 80
+    clahe_clip_limit: 2.0
+    clahe_tile_grid: [8, 8]
+    denoise: true
+    sharpen: false
+
+  parser:
+    two_line_y_threshold: 0.6
+    regex_patterns:
+      - '^\d{2}[A-Z]\d{4,5}$'
+      - '^\d{2}[A-Z][A-Z0-9]\d{4,5}$'
+    fix_digit_to_letter: { "0": "D", "8": "B", "5": "S", "1": "I", "2": "Z" }
+    fix_letter_to_digit: { "O": "0", "D": "0", "B": "8", "S": "5", "I": "1", "Z": "2" }
+    valid_province_codes_only: false
+
+# ------------------------ 7. Lưu trữ bằng chứng -----------------------
+output:
+  base_dir: "outputs"
+  evidence_dir: "outputs/evidence"
+  save_full_image: true
+  save_plate_crop: true
+  jpeg_quality: 92
+  draw_stop_line_on_evidence: true
+  annotate_timestamp: true
+  csv_path: "outputs/logs/violations.csv"
+  sqlite_path: "outputs/violations.db"
+  csv_columns:
+    - id
+    - timestamp
+    - video_source
+    - frame_index
+    - track_id
+    - vehicle_type
+    - light_state
+    - plate_text
+    - plate_conf
+    - full_image_path
+    - plate_image_path
+  save_annotated_video: true
+  video_output_path: "outputs/result.mp4"
+
+# -------------------------- 8. Hiển thị & log -------------------------
+display:
+  show_window: true
+  draw_trajectory: true
+  draw_light_roi: true
+  window_name: "Red Light Violation Detection"
+
+logging:
+  level: "INFO"
+  file: "outputs/logs/system.log"
+
+# ------------------------------ 9. Dashboard --------------------------
+dashboard:
+  page_title: "Giám sát vi phạm vượt đèn đỏ"
+  refresh_seconds: 5
+  page_size: 20
